@@ -386,6 +386,33 @@ dialog{background:#fff;border-radius:13px}
 #readRange::-moz-range-thumb{background:#151515;width:11px;height:11px;border:0;border-radius:50%}
 #progressArea #readRange:disabled::-webkit-slider-thumb{opacity:0}
 #progressArea #readRange:disabled::-moz-range-thumb{opacity:0}
+
+.sizeControl{width:min(100%,262px);display:grid;gap:0}
+#heightValue{font-size:13px;font-variant-numeric:tabular-nums}
+#heightSlider{width:100%;appearance:none;height:36px;margin:0;touch-action:pan-y;background:linear-gradient(to right,#111 var(--pct),#ddd var(--pct)) center/100% 2px no-repeat;border:0;box-shadow:none}
+#heightSlider::-webkit-slider-thumb{appearance:none;border:2px solid #fff;border-radius:50%;background:#121212;width:18px;height:18px;box-shadow:0 0 0 1px #0002}
+#heightSlider::-moz-range-thumb{border:2px solid white;background:#111;width:15px;height:15px;border-radius:50%}
+#editForm{gap:13px}
+#editForm .sizeControl{margin-bottom:-6px}
+@media(max-width:720px){
+ .pop:has(#editForm){max-height:96dvh;border-radius:14px 14px 0 0}
+ .split:has(#editForm) .display{height:30dvh;min-height:125px}
+ #editForm{padding:16px 18px 0;gap:12px}
+ #editForm h2{font-size:28px}
+ #editForm .sizeControl{width:min(100%,300px)}
+ #heightSlider{height:44px}
+ #heightSlider::-webkit-slider-thumb{width:22px;height:22px}
+ #editForm .stickyBottom{padding-top:9px;border-top:1px solid #eee}
+ .pop input:not([type=range]),.pop select,.pop textarea{font-size:16px}
+ .split .cross{width:40px;height:40px;top:10px;right:10px;background:#fff;color:#151515}
+ #editForm .pair>*{min-width:0}
+ .rowname{min-height:34px}
+}
+@media(max-height:475px) and (min-width:721px){
+ .pop .split .display,.pop .split .stage{min-height:0}
+ .pop .split{height:88dvh;min-height:0}
+ .pop .split>.pane{max-height:100%;padding:16px 20px}
+}
 </style></head>
 <body>
 <div id="wall"></div><div id="veil"></div>
@@ -627,7 +654,7 @@ function valid(input){
  const shelves=input.shelves.map(s=>({id:ident(s.id),name:(s.name==='Моя полка'?'Шкаф 1':str(s.name,65).trim())||'Шкаф',align:pick(s.align,Object.keys(aligns),'center'),facing:'mixed',rows:Array.isArray(s.rows)&&s.rows.length?s.rows.map((x,i)=>str(x,44).trim()||'Полка '+(i+1)):['Полка 1','Полка 2']}))
  const books=input.books.map(b=>{
   if(!shelves.some(x=>x.id===b.shelf)||!str(b.title,200).trim())throw Error('Неверная запись книги')
-  return {lane:num(b.lane,0,shelves.find(x=>x.id===b.shelf).rows.length-1),demo:b.demo===true,pdf:pdfMeta(b.pdf),page:num(b.page,0,50000),id:ident(b.id),shelf:b.shelf,title:str(b.title,200),author:str(b.author,170),isbn:str(b.isbn,22),pages:num(b.pages,0,50000),progress:num(b.progress,0,50000),read:num(b.read,0,2),color:/^#[0-9a-f]{6}$/i.test(b.color)?b.color:'#782e3d',style:pick(b.style,Object.keys(styles),'cloth'),front:image(b.front),back:image(b.back),spine:image(b.spine),face:!!b.face,note:str(b.note,6000),size:num(b.size||100,78,110)}
+  return {lane:num(b.lane,0,shelves.find(x=>x.id===b.shelf).rows.length-1),demo:b.demo===true,pdf:pdfMeta(b.pdf),page:num(b.page,0,50000),id:ident(b.id),shelf:b.shelf,title:str(b.title,200),author:str(b.author,170),isbn:str(b.isbn,22),pages:num(b.pages,0,50000),progress:num(b.progress,0,50000),read:num(b.read,0,2),color:/^#[0-9a-f]{6}$/i.test(b.color)?b.color:'#782e3d',style:pick(b.style,Object.keys(styles),'cloth'),front:image(b.front),back:image(b.back),spine:image(b.spine),face:!!b.face,note:str(b.note,6000),size:num(b.size||100,40,110)}
  })
  const w=input.wall
  return {version:1,shelves,books,sample:!!input.sample,wall:{kind:pick(w.kind,['linen','night','custom'],'linen'),fit:pick(w.fit,['cover','contain','tile','stretch'],'cover'),zoom:num(w.zoom,25,260),x:num(w.x,0,100),y:num(w.y,0,100),shade:num(w.shade,0,85),pic:image(w.pic)}}
@@ -768,8 +795,10 @@ function model(b,g,yaw=18,pitch=-7,z=0){
  <div class="side face">${printed(b,'front')}</div><div class="side binding">${printed(b,'spine')}</div><div class="side rear">${printed(b,'back')}</div><div class="side cut"></div><div class="side edge upper"></div><div class="side edge lower"></div>
  </div></div>`
 }
-function stageMarkup(){return `<div class="display"><div class="stage" tabindex="0" role="group" aria-label="Книга в 3D. Вращай мышью или стрелками" id="stage"></div><div class="stageTools">${icon('left','Повернуть влево','turn',-90)}<button type="button" data-do="angle" title="Вернуть исходный ракурс">${ico('restore',15)} Вращай книгу</button>${icon('right','Повернуть вправо','turn',90)}</div></div>`}
-let spinTo=()=>{}
+function stageMarkup(){return `<div class="display"><div class="stage" tabindex="0" role="group" aria-label="Книга в 3D. Вращай пальцем, мышью или клавишами со стрелками" id="stage"></div></div>`}
+function previewGeometry(b,box){
+ return geometry(b,Math.max(42,Math.min(box.clientHeight*.735,box.clientWidth*1.02,418)))
+}
 function inspect(b){
  stageFree?.()
  const box=$('stage')
@@ -780,17 +809,16 @@ function inspect(b){
   book.style.setProperty('--yaw',x+'deg');book.style.setProperty('--pitch',y+'deg')
  }
  function draw(){
-  const h=Math.max(60,Math.min(box.clientHeight*.735,box.clientWidth*1.02,418))
-  const g=geometry({...b,size:100},h)
+  const g=previewGeometry(b===draft?b:{...b,size:100},box)
   box.innerHTML=model(b,g,x,y)
  }
- spinTo=n=>{x=n==null?25:x+n;y=n==null?-7:y;apply()}
+
  box.onpointerdown=e=>{if(e.button!==0)return;box.setPointerCapture(e.pointerId);hold=[e.clientX,e.clientY,x,y]}
  box.onpointermove=e=>{if(hold){x=hold[2]+(e.clientX-hold[0])*.78;y=clamp(hold[3]-(e.clientY-hold[1])*.5,-86,86);apply()}}
  box.onpointerup=box.onlostpointercapture=box.onpointercancel=()=>{hold=null}
  box.onkeydown=e=>{if(!e.key.startsWith('Arrow'))return;e.preventDefault();x+=e.key==='ArrowLeft'?-15:e.key==='ArrowRight'?15:0;y=clamp(y+(e.key==='ArrowUp'?10:e.key==='ArrowDown'?-10:0),-86,86);apply()}
  draw();const ro=new ResizeObserver(draw);ro.observe(box)
- stageFree=()=>{ro.disconnect();spinTo=()=>{}}
+ stageFree=()=>{ro.disconnect()}
 }
 function fixture(){
  return catalog.map(([title,author,color,face,style],i)=>({...bookNew(state.shelves[0].id),id:uid(),lane:i>=17&&state.shelves[0].rows.length>1?1:0,title:i===4?'Портрет Дориана Грея':title,author,color,face,style,size:86+seed(title)%16,pages:144+seed(title)%500,demo:true,read:i%3,progress:i%3===1?25+seed(title)%80:0}))
@@ -1243,7 +1271,7 @@ function refreshBook(){
  if(!draft)return
  const box=$('stage'),old=Q('.book',box)
  const yaw=old?.style.getPropertyValue('--yaw'),pitch=old?.style.getPropertyValue('--pitch')
- const g=geometry({...draft,size:100},Math.max(60,Math.min(box.clientHeight*.735,box.clientWidth*1.02,418)))
+ const g=previewGeometry(draft,box)
  box.innerHTML=model(draft,g,parseFloat(yaw)||0,parseFloat(pitch)||0)
 }
 function editor(id='',shelf=''){
@@ -1256,14 +1284,16 @@ function editor(id='',shelf=''){
  present(main,`<div class="split">${closeIcon()}${stageMarkup()}
  <form class="pane" id="editForm">
  <h2>${editing?'Изменить книгу':'Новая книга'}</h2>
+ <div class="sizeControl"><div class="apart"><label for="heightSlider">Высота на полке</label><output id="heightValue" for="heightSlider">${b.size}%</output></div>
+ <input id="heightSlider" type="range" min="40" max="110" step="1" name="size" value="${b.size}" aria-valuetext="${b.size}%" style="--pct:${(b.size-40)*100/70}%"></div>
  <label>Название<input required name="title" maxlength="200" placeholder="Название книги" value="${esc(b.title)}"></label>
  <label>Автор<input name="author" maxlength="170" placeholder="Имя и фамилия" value="${esc(b.author)}"></label>
  <div class="pair"><label>Шкаф<select name="shelf">${options(Object.fromEntries(state.shelves.map(s=>[s.id,s.name])),b.shelf)}</select></label><label>Полка<select name="lane">${options(shelfOf(b.shelf).rows,b.lane)}</select></label></div><div><label>Страниц<input name="pages" type="number" min="0" max="50000" placeholder="Необязательно" value="${b.pages||''}"></label></div>
  <div id="picks" class="pick">${photos()}</div>
  <input id="pdfInput" type="file" hidden accept=".pdf,application/pdf"><div id="pdfInfo"></div>
  <div id="status" class="status">${modeButtons(b)}</div><div id="progressArea" hidden></div>
- <details><summary style="cursor:pointer">Размер и заметка</summary>
- <div class="stack" style="padding-top:12px"><label>Высота на полке<input type="range" min="78" max="110" name="size" value="${b.size}"></label>
+ <details><summary style="cursor:pointer">Издание и заметка</summary>
+ <div class="stack" style="padding-top:12px">
  <label>Номер издания (ISBN, необязательно)<input name="isbn" value="${esc(b.isbn)}" maxlength="22"></label>
  <label>Заметка<textarea rows="3" maxlength="6000" name="note">${esc(b.note)}</textarea></label></div></details>
  <div class="notice" hidden></div>
@@ -1275,8 +1305,16 @@ function editor(id='',shelf=''){
 
  f.oninput=e=>{
   const t=e.target;if(!t.name)return
-  if(t.name==='face')b.face=t.checked
-  else if(t.name==='pages'||t.name==='size')b[t.name]=clamp(+t.value||0,0,50000)
+  if(t.name==='size'){
+   b.size=t.valueAsNumber
+   $('heightValue').value=b.size+'%'
+   t.setAttribute('aria-valuetext',b.size+'%')
+   t.style.setProperty('--pct',(b.size-40)*100/70+'%')
+   const box=$('stage'),book=Q('.book',box),g=previewGeometry(b,box)
+   for(const [key,n] of [['w',g.width],['h',g.height],['d',g.depth]])book.style.setProperty('--'+key,n+'px')
+   return
+  }
+  if(t.name==='pages')b[t.name]=clamp(+t.value||0,0,50000)
   else b[t.name]=t.value
   if(t.name==='shelf'){f.elements.lane.innerHTML=options(shelfOf(b.shelf).rows,0);refreshBook()}
   if(t.name==='pages'){b.progress=b.pages?Math.min(b.pages,b.progress):b.progress;drawProgress(b)}
@@ -1359,8 +1397,6 @@ function action(cmd,v,el){
   case 'connect':connectionPanel();break
   case 'page':seekRow(rackPage+Number(v));break
   case 'status':updateStatus(draft||b,+v);if(!draft)change();break
-  case 'turn':spinTo(+v);break
-  case 'angle':spinTo(null);break
   case 'delete':confirmDo('Убрать книгу?',getBook(v).title,'Убрать',()=>{state.books=state.books.filter(x=>x.id!==v);closeDialog(main);change()});break
   case 'photo':photoDialog(v);break
   case 'photoBack':stopCamera();photoDialog(v);break
