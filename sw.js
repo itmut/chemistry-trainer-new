@@ -1,4 +1,4 @@
-const prefix='polka:'+self.registration.scope+':',name=prefix+'7462a47d94bcea'
+const prefix='polka:'+self.registration.scope+':',name=prefix+'3f9d05cb233d77'
 const paths=['./','./index.html','./manifest.webmanifest','./icon180.png','./icon192.png','./icon512.png'].map(p=>new URL(p,self.registration.scope).href)
 self.addEventListener('install',e=>e.waitUntil((async()=>{const c=await caches.open(name);for(const u of paths.slice(1))await c.add(new Request(u,{cache:'reload'}));await self.skipWaiting()})()))
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const v of await caches.keys())if(v.startsWith(prefix)&&v!==name)await caches.delete(v);await self.clients.claim()})()))

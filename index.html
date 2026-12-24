@@ -457,7 +457,7 @@ async function remoteFile(path,body){
  const r=await apiCall(url,body?{method:'POST',body,headers:{'Content-Type':'application/octet-stream'}}:{})
  if(body&&!r.ok){
   let error=await r.json().catch(()=>({}))
-  if(error.error==='Duplicate'||error.code==='KeyAlreadyExists'||error.error==='KeyAlreadyExists'||String(error.statusCode)==='409')return {ok:true}
+  if(error.code==='Duplicate'||error.error==='Duplicate'||error.code==='KeyAlreadyExists'||error.error==='KeyAlreadyExists'||String(error.statusCode)==='409')return {ok:true}
   throw Error()
  }
  return r
@@ -480,36 +480,81 @@ async function snapshot(tag,body){
  if(!(await result.json()).length)return {status:409}
  return {ok:true,headers:new Headers({'X-Version':version})}
 }
+const projectConfig=null
+function hasCollection(s){
+ const c=s.shelves[0]
+ return s.books.some(x=>!x.demo)||s.shelves.length>1||s.wall.pic||s.wall.kind!=='linen'||!s.sample||c.name!=='Шкаф 1'||c.align!=='center'||JSON.stringify(c.rows)!==JSON.stringify(['Полка 1','Полка 2'])
+}
+function combineCollections(remote,local){
+ const result=structuredClone(remote)
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
+ const ids=new Set([...result.shelves,...result.books].map(x=>x.id))
+ for(const cab of local.shelves){
+  let dest=result.shelves.find(c=>c.id===cab.id)||result.shelves.find(c=>c.name===cab.name)
+  if(!dest){
+   dest=structuredClone(cab)
+   if(ids.has(dest.id))dest.id=uid()
+   ids.add(dest.id);result.shelves.push(dest)
+  }
+  const laneMap=cab.rows.map((name,i)=>{
+   if(dest.rows[i]===name)return i
+   const k=dest.rows.indexOf(name)
+   if(k>=0&&cab.rows.indexOf(name)===i)return k
+   return dest.rows.push(name)-1
+  })
+  for(const b of local.books.filter(x=>!x.demo&&x.shelf===cab.id)){
+   const copy={...b,shelf:dest.id,lane:laneMap[b.lane]??0}
+   const existing=result.books.find(x=>!x.demo&&(x.id===b.id||(x.pdf&&x.pdf.id===b.pdf?.id&&x.shelf===copy.shelf&&x.lane===copy.lane)))
+   if(existing){
+    const metadata=({id,progress,page,read,...x})=>x
+    if(same(metadata(existing),metadata(copy))){
+     if(copy.read>existing.read||(copy.read===existing.read&&copy.progress>existing.progress))Object.assign(existing,{read:copy.read,progress:copy.progress,page:copy.page})
+     continue
+    }
+   }
+   if(ids.has(copy.id))copy.id=uid()
+   ids.add(copy.id);result.books.push(copy)
+  }
+ }
+ if(result.wall.kind==='linen'&&local.wall.kind!=='linen')result.wall=structuredClone(local.wall)
+ if(result.books.some(b=>!b.demo))result.sample=false
+ return result
+}
 function connectionPanel(){
- present(main,`<form id="connection" class="pane">${closeIcon()}<h2>Синхронизация</h2>
- <p class="hint">${esc(sync.status)}</p>
- ${connected()?`<p>Личная библиотека подключена. После отключения локальная копия останется на устройстве.</p><button type="button" class="light" id="offCloud">Отключить на устройстве</button>`:`<p class="hint">По умолчанию книги хранятся на этом устройстве. Для обмена между устройствами настрой свой закрытый проект Supabase по инструкции из архива. При подключении синхронизируются и PDF.</p>
- <label>Адрес проекта<input required type="url" name="url" placeholder="https://….supabase.co"></label>
- <label>Publishable key<input required name="key" placeholder="sb_publishable_…" autocomplete="off"></label>
- <label>Почта пользователя проекта<input required type="email" name="email" autocomplete="username"></label>
- <label>Пароль пользователя проекта<input required type="password" name="password" autocomplete="current-password"></label>
- <button class="primary">Подключить</button>`}
+ present(main,`<form id="connection" class="pane">${closeIcon()}<h2>Одна библиотека</h2>
+ <p id="cloudLine" class="hint">${esc(sync.status)}</p>
+ ${connected()?`<p>На втором устройстве открой «Полку» и войди в тот же аккаунт. PDF загружаются при первом открытии.</p>
+ <button type="button" class="primary" id="syncNow">Обновить сейчас</button>
+ <button type="button" class="light" id="offCloud">Отключить на устройстве</button>`:`<p class="hint">Войди на телефоне и компьютере с одной почтой и паролем. В облако отправятся книги, PDF, заметки, фон и прогресс. Локальная копия останется на устройстве.</p>
+ ${projectConfig?'':`<label>Адрес проекта Supabase<input required type="url" name="url" placeholder="https://….supabase.co"></label>
+ <label>Публичный ключ проекта<input required name="key" placeholder="sb_publishable_…" autocomplete="off"></label>`}
+ <label>Почта<input required type="email" name="email" autocomplete="username"></label>
+ <label>Пароль библиотеки<input required type="password" name="password" autocomplete="current-password"></label>
+ <button class="primary">Войти и синхронизировать</button>`}
  <div class="notice" hidden></div></form>`)
  if(connected()){
-  $('offCloud').onclick=()=>{if(confirm('Отключить облако? Несинхронизированные правки останутся только в браузере.')){localStorage.removeItem(prefix+'account');location.reload()}}
+  $('syncNow').onclick=()=>{closeDialog(main);sync.retry()}
+  $('offCloud').onclick=()=>{if(confirm('Отключить облако? Локальные книги и загруженные файлы останутся на этом устройстве.')){localStorage.removeItem(prefix+'account');location.reload()}}
   return
  }
  $('connection').onsubmit=async e=>{
   e.preventDefault()
   const f=e.target,d=new FormData(f),button=Q('.primary',f);button.disabled=true
   try{
-   const client=await login({url:d.get('url').trim().replace(/\/$/,''),key:d.get('key').trim()},{email:d.get('email').trim(),password:d.get('password')})
+   if(locked||storeMode==='memory')throw Error()
+   const client=await login(projectConfig||{url:d.get('url').trim().replace(/\/$/,''),key:d.get('key').trim()},{email:d.get('email').trim(),password:d.get('password')})
    if(!f.isConnected)return
-   saveAccount(client);localStorage.removeItem(prefix+client.user)
-   if(personal().length||state.shelves.length>1||state.wall.pic||!state.sample)localStorage.setItem(prefix+client.user,JSON.stringify({pending:true,tag:''}))
+   const key=prefix+client.user
+   localStorage.setItem(key,JSON.stringify({pending:!!hasCollection(state),tag:''}))
+   saveAccount(client)
    location.reload()
-  }catch{button.disabled=false;say('Проверь адрес, открытый ключ и данные пользователя Supabase.')}
+  }catch{button.disabled=false;say('Не удалось войти. Проверь данные библиотеки и подключение к сети.')}
  }
 }
 function cloudSync(name,get,apply,ready,status){
  if(!account)return {status:'На этом устройстве',push(){},open(){},retry(){},resolve(){}}
  const key=prefix+account.user,seen=new Map(),uploaded=new Set()
- let tag='',busy=false,pending=false,conflict=false,timer,change=0,server='',online=false,force=false
+ let merging=false,tag='',busy=false,pending=false,conflict=false,timer,change=0,server='',force=false,approved=''
  try{const info=JSON.parse(localStorage.getItem(key)||'{}');tag=info.tag||'';pending=!!info.pending}catch{}
  const record=()=>{try{localStorage.setItem(key,JSON.stringify({tag,pending}))}catch{}}
  function show(msg,err=false){api.status=msg;status(msg,err,conflict)}
@@ -536,7 +581,7 @@ function cloudSync(name,get,apply,ready,status){
   o.wall.pic=await fn(o.wall.pic)
   for(let i=0;i<o.books.length;i+=3)await Promise.all(o.books.slice(i,i+3).map(async b=>{
    for(const k of ['front','back','spine'])b[k]=await fn(b[k])
-   if(b.pdf&&!uploaded.has(b.pdf.id)){
+   if(b.pdf&&!b.pdf.id.startsWith("polka-builtin-")&&!uploaded.has(b.pdf.id)){
     if(fn===imageRef){
      const file=await pdfCache(b.pdf.id).catch(()=>null)
      if(file)for(let i=0;i<file.size;i+=chunk)await remoteFile('pdf/'+b.pdf.id+'/'+i/chunk,file.slice(i,i+chunk))
@@ -554,19 +599,22 @@ function cloudSync(name,get,apply,ready,status){
   try{
    const r=await snapshot(tag)
    if(!r.ok||!r.headers.has('X-Version'))throw Error()
-   server=r.headers.get('X-Version');if(server==='empty'){server='';if(!tag)pending=true}
+   server=r.headers.get('X-Version');if(server==='empty'){server='';if(tag)throw Error();pending=true}
    if(server!==tag&&server){
-    if(pending&&!force){conflict=true;show('На другом устройстве есть изменения.',true);return}
+    if(force&&server!==approved)force=false
+    if(pending&&!force&&!merging){conflict=true;show('На устройствах разные версии библиотеки.',true);return}
     if(!force){
-     if(!ready()){schedule(2200);return}
+     if(!ready()){retry=true;schedule(2200);return}
      show('Загружаю…')
      const data=await convert(await r.json(),getPic)
-     if(!ready()||pending){schedule(2200);return}
-     await apply(data)
+     if(!ready()||(pending&&!merging)){schedule(2200);return}
+     const next=merging?combineCollections(valid(data),valid(get())):data
+     await apply(next)
+     merging=false
      tag=server;record()
     }
    }
-   online=true
+
    if(pending){
     show('Сохраняю…')
     const seq=change,payload=await convert(structuredClone(get()),imageRef)
@@ -574,19 +622,25 @@ function cloudSync(name,get,apply,ready,status){
     force=false
     if(out.status===409){conflict=true;show('На другом устройстве есть изменения.',true);return}
     if(!out.ok||!out.headers.get('X-Version'))throw Error()
-    tag=out.headers.get('X-Version');pending=seq!==change;record()
+    tag=out.headers.get('X-Version');pending=seq!==change;merging=false;record()
    }
    if(!pending)show('Синхронизировано')
   }catch{retry=true;show(pending?'Изменения ещё не отправлены.':'Нет связи с облаком.',true)}
   finally{busy=false;if(pending&&!conflict)schedule(retry?18000:300)}
  }
- const api={get conflicted(){return conflict},status:'Подключение…',open:run,retry:run,push(){change++;pending=true;record();schedule()},resolve(local){
+ const api={get conflicted(){return conflict},status:'Подключение…',open:run,retry:run,push(){change++;pending=true;record();schedule()},merge(){
+  if(!conflict||busy||!ready())return
+  if(!confirm('Объединить полки? Сохранятся книги с обоих устройств. При разном прогрессе будет выбран больший, при разных правках карточки останутся обе версии. Удалённые на одном устройстве книги могут вернуться.'))return
+  merging=true;force=false;conflict=false;pending=true;record();return run()
+ },resolve(local){
   if(!conflict||!confirm(local?'Заменить облачную версию данными этого устройства?':'Загрузить облачную версию и отменить местные изменения?'))return
-  force=local;pending=local;conflict=false;if(!local)tag='';record();run()
+  merging=false;approved=server;force=local;pending=local;conflict=false;if(!local)tag='';record();run()
  }}
  window.addEventListener('online',run)
+ window.addEventListener('focus',run)
+ window.addEventListener('pageshow',run)
  document.addEventListener('visibilitychange',()=>{if(!document.hidden||pending)run()})
- setInterval(()=>{if(!document.hidden&&ready())run()},25000)
+ setInterval(()=>{if(!document.hidden&&ready())run()},12000)
  return api
 }
 
@@ -679,7 +733,7 @@ async function start(){
  try{current=localStorage.getItem('polka.view')||''}catch{}
  
  installState(state)
- sync=cloudSync('library',()=>state,async data=>{let next=valid(data);installState(next);await save(false)},()=>!Q('dialog[open]')&&!dragId&&!query&&!touchDrag,cloudStatus)
+ sync=cloudSync('library',()=>state,async data=>{let next=valid(data);installState(next);await save(false)},()=>!locked&&!Q('dialog[open]')&&!dragId&&!query&&!touchDrag,cloudStatus)
  loaded=true
  await sync.open()
 }
@@ -976,7 +1030,7 @@ function menu(){
  ${btn(state.sample?'Скрыть примеры':'Показать примеры','samples','','row','book')}
  ${btn('Каталог','library','','row','shelf')}
  <div class="rule"></div>
- ${btn('Синхронизация','connect','','row','restore')}
+ ${btn('Синхронизация устройств','connect','','row','restore')}
  ${btn('Сохранить копию','export','','row','save')}${btn('Восстановить из копии','import','','row','load')}
  <input type="file" accept=".json" hidden id="backupFile">
  <small>В копии сохраняются шкафы, карточки, фотографии и прогресс. PDF в JSON не входят. Сохрани исходники отдельно, чтобы при переносе можно было прикрепить их снова.</small>
@@ -1384,6 +1438,7 @@ function action(cmd,v,el){
   case 'importBook':$('importCard').click();break
   case 'importOne':saveCard();break
   case 'reframe':editExistingWall();break
+  case 'mergeCloud':sync.merge();break
   case 'retry':sync.retry();break
   case 'reloadCloud':sync.resolve(false);break
   case 'useLocal':sync.resolve(true);break
@@ -1664,7 +1719,7 @@ function cloudStatus(text,err,conflict){
  if($('cloudLine'))$('cloudLine').textContent=text
  if(locked)return
  if(err){
-  warning(text);$('warning').insertAdjacentHTML('beforeend',conflict?btn('Из облака','reloadCloud','','link')+btn('С этого устройства','useLocal','','link'):btn('Повторить','retry','','link'))
+  warning(text);$('warning').insertAdjacentHTML('beforeend',conflict?btn('Объединить','mergeCloud','','link')+btn('Из облака','reloadCloud','','link')+btn('С этого устройства','useLocal','','link'):btn('Повторить','retry','','link'))
  }else if(storeMode!=='memory')warning('')
 }
 let resizeID
