@@ -427,6 +427,12 @@ dialog{background:#fff;border-radius:13px}
 #readerBar #night{grid-column:6;grid-row:1}#less{grid-column:1;grid-row:2}#readerBar #percent{grid-column:2/4;grid-row:2;justify-self:center}
 #readerBar #fit{grid-column:4/6;grid-row:2;min-width:105px}#readerBar #more{grid-column:6;grid-row:2}
 #readerBar .ic{height:36px;width:38px}.pager #pageSlider{flex:1;min-width:28px}.pager #pageNo{font-size:16px;width:48px}}
+.bookLinks{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;border-top:1px solid #8883;padding-top:4px}
+.bookLinks button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:42px;font-size:13px;color:#555;padding:0}
+.bookLinks .erase{color:#191919;text-decoration:none;margin-left:auto}
+.bookLinks .erase:hover{text-decoration:underline;text-underline-offset:3px}
+#confirmBox p{overflow-wrap:anywhere;line-height:1.5}
+@media(max-width:390px){.bookLinks button{font-size:12px}.bookLinks .erase svg{width:14px}}
 </style></head>
 <body>
 <div id="wall"></div><div id="veil"></div>
@@ -1457,7 +1463,7 @@ function detail(id){
  ${b.note?`<p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(b.note)}</p>`:''}
  ${state.shelves.length>1?`<label>Перенести в шкаф<select id="transfer">${options(Object.fromEntries(state.shelves.map(c=>[c.id,c.name])),s.id)}</select></label>`:''}
  <div class="spacer"></div>
- ${!b.demo?btn('Скачать карточку книги','exportBook',id,'link'):''}
+ <div class="bookLinks">${!b.demo?btn('Скачать карточку','exportBook',id,'link'):''}${btn('Удалить книгу','delete',id,'link erase','trash')}</div>
  ${!b.demo?`<div class="apart"><div class="row">${icon('left','Передвинуть влево','shift','-1')}${icon('right','Передвинуть вправо','shift','1')}</div>${btn('Изменить','edit',id,'primary','edit')}</div>`:btn('Добавить в библиотеку','edit',id,'primary','add')}
  </div></div>`,'pop')
  if($('transfer'))$('transfer').onchange=e=>{moveBook(id,e.target.value);closeDialog(main);switchCab(b.shelf)}
@@ -1498,7 +1504,7 @@ function editor(id='',shelf=''){
  <label>Номер издания (ISBN, необязательно)<input name="isbn" value="${esc(b.isbn)}" maxlength="22"></label>
  <label>Заметка<textarea rows="3" maxlength="6000" name="note">${esc(b.note)}</textarea></label></div></details>
  <div class="notice" hidden></div>
- <div class="actions stickyBottom">${editing?icon('trash','Убрать книгу','delete',id,'ic danger'):''}
+ <div class="actions stickyBottom">${editing?icon('trash','Удалить книгу','delete',id,'ic danger'):''}
  ${btn('Отмена','close')}<button class="primary" type="submit">${editing?'Сохранить':'В шкаф'}</button></div>
  </form></div>`,'pop')
  inspect(b);drawProgress(b);pdfControls();$('pdfInput').onchange=e=>choosePDF(e.target.files[0])
@@ -1600,7 +1606,7 @@ function action(cmd,v,el){
   case 'connect':connectionPanel();break
   case 'page':seekRow(rackPage+Number(v));break
   case 'status':updateStatus(draft||b,+v);if(!draft)change();break
-  case 'delete':confirmDo('Убрать книгу?',getBook(v).title,'Убрать',()=>{state.books=state.books.filter(x=>x.id!==v);closeDialog(main);change()});break
+  case 'delete':askDelete(v);break
   case 'photo':photoDialog(v);break
   case 'photoBack':stopCamera();photoDialog(v);break
   case 'camera':camera();break
@@ -1638,6 +1644,43 @@ document.addEventListener('paste',e=>{
  e.preventDefault();if(!uploader.open)photoDialog('front');useFile(file)
 })
 const shelves=$('shelves')
+function askDelete(id){
+ const book=getBook(id)
+ if(!book)return
+ if(isPdfBusy&&draft)return say('Дождись обработки PDF.')
+ const file=book.pdf?.id
+ const last=file&&!state.books.some(x=>x.id!==id&&x.pdf?.id===file)
+ const local=last&&!file.startsWith('polka-builtin-')
+ let msg='«'+book.title+'»'+(book.author?' · '+book.author:'')+'. '
+ msg+=book.demo?'Пример исчезнет с полки.': 'Карточка, заметки и прогресс будут удалены из библиотеки.'
+ if(local)msg+=' Локальная копия PDF в приложении тоже удалится. Исходный файл останется.'
+ if(connected())msg+=' Изменение синхронизируется с другими устройствами.'
+ confirmDo('Удалить книгу?',msg,'Удалить',async()=>{
+  if(getBook(id)!==book||activeID!==id)return
+  const next={...state,books:state.books.filter(x=>x.id!==id)}
+  if(book.demo&&!next.books.some(x=>x.demo))next.sample=false
+  const modal=main
+  modal.inert=true
+  try{
+   if(locked)throw Error()
+   if(storeMode==='db')await new Promise((ok,fail)=>{
+    const tx=db.transaction(['shelf','files'],'readwrite')
+    tx.oncomplete=()=>ok()
+    tx.onabort=()=>fail(tx.error)
+    tx.objectStore('shelf').put(next,'collection')
+    if(local)tx.objectStore('files').delete(file)
+   })
+   else if(storeMode==='local')localStorage.setItem('polka.reader',JSON.stringify(next))
+  }catch{say('Не удалось удалить книгу. Проверь доступ к хранилищу.');return}
+  finally{modal.inert=false}
+  if(last)try{localStorage.removeItem('polka.position.'+file)}catch{}
+  state=next;focusBook=''
+  if(pendingCard?.id===id)pendingCard=null
+  closeDialog(main);render();sync?.push()
+  say('Книга удалена')
+ })
+}
+
 let pdfPending=null,isPdfBusy=false,reading=null,readerTask=null,readerEpoch=0
 const chunk=6*1024*1024
 function pdfMeta(p){
