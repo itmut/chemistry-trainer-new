@@ -355,6 +355,37 @@ dialog{background:#fff;border-radius:13px}
 #editions .result img{width:100%;height:100%;object-fit:cover}#shelves{touch-action:pan-y}
 @media(max-width:680px){.links{gap:10px}.links .newcab{font-size:11px;letter-spacing:0}.shelfnav .cab{font-size:18px;max-width:19vw}.rowname{font-size:12px}}
 @media(max-width:680px){.shelfnav{flex-direction:column;align-items:stretch;gap:0}#cabs{width:100%;padding:0;gap:16px}.shelfnav .cab{font-size:20px;width:auto;max-width:39vw}.links{display:flex;gap:22px}.links .newcab{font-size:12px;padding:5px 0 9px}.cabEdit{margin-left:-14px}}
+
+#shelves{overflow-y:auto;overflow-x:hidden;grid-auto-rows:calc(100% / var(--capacity));grid-template-rows:none;overscroll-behavior:contain;scroll-snap-type:y proximity;scrollbar-width:none}
+#shelves::-webkit-scrollbar{display:none}
+#shelves .rowset{scroll-snap-align:start;min-width:0}
+#shelves .volume,#shelves .tile{touch-action:pan-y}
+.moving #shelves{scroll-snap-type:none}
+.rowname{font-size:12px;letter-spacing:.045em;gap:10px}
+.rowname span{width:auto;max-width:min(25ch,76vw)}
+.rowname svg{opacity:.36}.rowname:hover svg{opacity:1}
+.switchpage .ic{transform:rotate(90deg)}.switchpage button:disabled{opacity:.24;cursor:default}
+#rackPosition{font-variant-numeric:tabular-nums;white-space:nowrap;text-align:center;font-size:12px}
+.details>.pane{gap:14px}.details .title{line-height:1.04;overflow-wrap:anywhere}
+.bookActions{display:flex;align-items:center;gap:12px}.bookActions>:first-child{flex:1}
+#status{display:grid;grid-template-columns:1.45fr .85fr 1.07fr;gap:0;background:none;padding:0;border-radius:0;border-bottom:1px solid #ddd}
+#status button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:#767676;padding:10px 0;font-size:13px;white-space:nowrap}
+#status button[aria-pressed=true]{color:#111;border-color:#111}
+#progressArea{font-size:13px;min-height:60px;justify-content:center;gap:6px;font-variant-numeric:tabular-nums}
+#progressArea input:disabled{opacity:1;color:#555;-webkit-text-fill-color:#555;cursor:default}
+#progressArea input[type=range]{height:14px;accent-color:#151515;padding:0;margin:0;width:100%}
+#readNum{border:1px solid #ddd;background:white;border-radius:4px;text-align:center;width:66px;appearance:textfield}
+#readNum::-webkit-inner-spin-button{appearance:none}
+@media(max-width:720px){.details .display{height:32dvh}.details>.pane{gap:12px}.details .title{font-size:32px}#status button{font-size:12px}}
+@media(max-width:420px){#rackFoot .tag,#rackFoot .tally,#rackPosition{font-size:11px}.switchpage{gap:0}.switchpage .ic{width:29px}#rackFoot .tag{letter-spacing:0}}
+@media(max-width:350px){#status button{font-size:11px}#rackFoot .tag,#rackFoot .tally{font-size:10px}}
+
+#progressArea #readRange{appearance:none;cursor:pointer;background:linear-gradient(to right,#151515 var(--fill),#ddd var(--fill)) center/100% 2px no-repeat;border:0;box-shadow:none}
+#progressArea #readRange:disabled{cursor:default}
+#readRange::-webkit-slider-thumb{appearance:none;background:#151515;width:11px;height:11px;border-radius:50%}
+#readRange::-moz-range-thumb{background:#151515;width:11px;height:11px;border:0;border-radius:50%}
+#progressArea #readRange:disabled::-webkit-slider-thumb{opacity:0}
+#progressArea #readRange:disabled::-moz-range-thumb{opacity:0}
 </style></head>
 <body>
 <div id="wall"></div><div id="veil"></div>
@@ -784,17 +815,9 @@ function pack(items,s,w,h){
 }
 function layout(items,s,w,h){
  const mobile=w<650
- let capacity=h<370?1:h>=590&&mobile&&s.rows.length>2?3:2
- const size=n=>Math.floor(Math.min(w*.32,mobile?176:257,(h/n-65)/1.11))
- let H=Math.max(55,size(capacity))
- const min=Math.min(H,mobile?112:Math.min(160,H*.84))
- let rows=pack(items,s,w,H)
- while(rows.length>Math.max(s.rows.length,capacity)&&H>min){H-=2;rows=pack(items,s,w,H)}
- if(rows.length>capacity&&h>535&&capacity===2){
-  const h3=size(3),r=pack(items,s,w,h3)
-  if(r.length<=3){capacity=3;H=h3;rows=r}
- }
-
+ const capacity=h<365?1:mobile&&h>=590?3:2
+ const H=Math.max(32,Math.floor(Math.min(w*.34,mobile?184:265,(h/capacity-66)/1.12)))
+ const rows=pack(items,s,w,H)
  return {H,rows,capacity}
 }
 function tile({book:b,face,g,slot}){
@@ -824,6 +847,18 @@ function turnItem(b,face){
  const book=Q('.volume[data-id="'+b.id+'"] .book')
  if(book&&!matchMedia('(prefers-reduced-motion: reduce)').matches)book.animate([{transform:'translateZ(-40px) rotateY('+(b.face?90:0)+'deg)'},{transform:getComputedStyle(book).transform}],{duration:245,easing:'ease-out'})
 }
+function updatePosition(){
+ const label=$('rackPosition')
+ if(!label)return
+ label.textContent=(rackPage+1)+'–'+Math.min(rackRows.length,rackPage+rackCapacity)+' / '+rackRows.length
+ if(rackCapacity===1)label.textContent=(rackPage+1)+' / '+rackRows.length
+ for(const el of QA('[data-do="page"]'))el.disabled=+el.dataset.v<0?rackPage===0:rackPage>=rackPages-1
+}
+function seekRow(i,smooth=true){
+ rackPage=clamp(i,0,rackPages-1)
+ shelves.scrollTo({top:Math.round(rackPage*shelves.clientHeight/rackCapacity),behavior:smooth&&!matchMedia('(prefers-reduced-motion: reduce)').matches?'smooth':'instant'})
+ updatePosition()
+}
 function render(){
  const host=$('shelves'),s=cabinet()
  if(!s)return
@@ -833,16 +868,18 @@ function render(){
  const items=state.books.filter(b=>b.shelf===s.id&&(!b.demo||state.sample)&&(filter===-1||b.read===filter)&&(!query||[b.title,b.author,b.isbn].join(' ').toLocaleLowerCase().includes(query)))
  items.forEach(b=>shown.set(b.id,b))
  const {rows,H,capacity}=layout(items,s,host.clientWidth,host.clientHeight)
- rackH=H;rackRows=rows;rackCapacity=capacity;rackPages=Math.ceil(rows.length/capacity)
- if(focusLane!==null){rackPage=Math.floor(rows.findIndex(r=>r.lane===focusLane)/capacity);focusLane=null}
+ rackH=H;rackRows=rows;rackCapacity=capacity;rackPages=Math.max(1,rows.length-capacity+1)
+ if(focusLane!==null){rackPage=rows.findIndex(r=>r.lane===focusLane);focusLane=null}
  if(focusBook){
-  const i=rows.findIndex(row=>row.some(x=>x.book.id===focusBook));if(i>=0)rackPage=Math.floor(i/capacity);focusBook=''
+  const i=rows.findIndex(row=>row.some(x=>x.book.id===focusBook));if(i>=0&&(i<rackPage||i>=rackPage+capacity))rackPage=i;focusBook=''
  }
  rackPage=clamp(rackPage,0,rackPages-1)
- const first=rackPage*capacity
+ const first=0
  host.style.setProperty('--capacity',capacity)
- host.innerHTML=rows.slice(first,first+capacity).map((row,i)=>`<section class="rowset" data-line="${i+first}" data-lane="${row.lane}" aria-label="${esc(s.rows[row.lane])}"><button class="rowname" data-do="renameRow" data-v="${row.lane}" title="${esc(s.rows[row.lane])}"><span>${esc(s.rows[row.lane])}</span>${ico('edit',12)}</button><div class="books" style="justify-content:${faceAlign(s)}">${row.length?row.map(tile).join(''):items.length?'':filter>=0||query?btn('Нет совпадений · Показать все','clear','','emptySlot'):'<span class="emptyText">Полка пуста</span>'}</div><div class="rail"></div></section>`).join('')
- $('rackFoot').innerHTML=btn(items.length+' '+plural(items.length),'stats','','tally')+(rackPages>1?`<div class="switchpage">${icon('left','Предыдущие полки','page',-1)}${rackPage+1} / ${rackPages}${icon('right','Следующие полки','page',1)}</div>`:'')+(state.sample?btn('Скрыть примеры','samples','','tag'):'')
+ host.innerHTML=rows.map((row,i)=>`<section class="rowset" data-line="${i+first}" data-lane="${row.lane}" aria-label="${esc(s.rows[row.lane])}"><button class="rowname" data-do="renameRow" data-v="${row.lane}" title="${esc(s.rows[row.lane])}"><span>${esc(s.rows[row.lane])}</span>${ico('edit',12)}</button><div class="books" style="justify-content:${faceAlign(s)}">${row.length?row.map(tile).join(''):items.length||i?'':filter>=0||query?btn('Нет совпадений · Показать все','clear','','emptySlot'):'<span class="emptyText">Шкаф пуст</span>'}</div><div class="rail"></div></section>`).join('')
+ $('rackFoot').innerHTML=btn(items.length+' '+plural(items.length),'stats','','tally')+(rackPages>1?`<div class="switchpage">${icon('left','Предыдущие полки','page',-1)}<span id="rackPosition"></span>${icon('right','Следующие полки','page',1)}</div>`:'')+(state.sample?btn('Скрыть примеры','samples','','tag'):'')
+ if(query&&items.length)rackPage=rows.findIndex(row=>row.length)
+ seekRow(rackPage,false)
  const el=Q('.active',$('cabs'));if(el)$('cabs').scrollLeft=Math.max(0,el.offsetLeft-$('cabs').clientWidth/2+el.clientWidth/2)
 }
 function plural(n){return n%10===1&&n%100!==11?'книга':[2,3,4].includes(n%10)&&![12,13,14].includes(n%100)?'книги':'книг'}
@@ -1152,21 +1189,29 @@ function modeButtons(b){
 }
 function updateStatus(b,i){
  b.read=i
- if(i===2&&b.pages)b.progress=b.pages
+ if(i===2){b.progress=b.pages;if(b.pdf)b.page=b.pdf.count}
  if(i===0){b.progress=0;b.page=1}
- if(i===1&&b.pages&&b.progress>=b.pages)b.progress=0
- $('status').innerHTML=modeButtons(b)
+ if(i===1&&b.pages&&b.progress>=b.pages){b.progress=0;b.page=1}
+ QA('button',$('status')).forEach((el,k)=>el.setAttribute('aria-pressed',String(k===i)))
  drawProgress(b)
+}
+function refreshProgress(b){
+ const link=Q('.bookActions [data-do="read"]')
+ if(link&&b.pdf)link.innerHTML=ico('book',17)+' Читать PDF · '+(b.page||1)+' / '+b.pdf.count
+ const range=$('readRange')
+ if(range)range.style.setProperty('--fill',100*range.value/range.max+'%')
 }
 function drawProgress(b){
  const field=$('progressArea');if(!field)return
- field.hidden=b.read!==1
+ field.hidden=false
  const max=b.pages||50000
  field.innerHTML=`<div class="apart"><span>Текущая страница</span><div class="row"><input aria-label="Текущая страница" type="number" min="0" max="${max}" value="${b.progress}" id="readNum">${b.pages?' из '+b.pages:''}</div></div>`+(b.pages?`<input type="range" aria-label="Прогресс чтения" min="0" max="${max}" id="readRange" value="${b.progress}">`:'')
- const update=value=>{b.progress=clamp(Math.floor(+value||0),0,max);if(b.pdf)b.page=clamp(b.progress,1,b.pdf.count);if(!draft)void save()}
+ for(const input of field.querySelectorAll('input'))input.disabled=b.read!==1
+ refreshProgress(b)
+ const update=value=>{b.progress=clamp(Math.floor(+value||0),0,max);if(b.pdf)b.page=clamp(b.progress,1,b.pdf.count);if($('readRange'))$('readRange').value=b.progress;refreshProgress(b);if(!draft)void save()}
  $('readNum').onchange=e=>{update(e.target.value);e.target.value=b.progress;if($('readRange'))$('readRange').value=b.progress}
  if($('readRange')){
-  $('readRange').oninput=e=>{$('readNum').value=e.target.value}
+  $('readRange').oninput=e=>{$('readNum').value=e.target.value;refreshProgress(b)}
   $('readRange').onchange=e=>update(e.target.value)
  }
 }
@@ -1174,12 +1219,12 @@ function detail(id){
  const b=shown.get(id)||getBook(id);if(!b)return
  stageFree?.();draft=null;activeID=id
  const s=shelfOf(b.shelf)
- present(main,`<div class="split">${closeIcon()}${stageMarkup()}<div class="pane">
+ present(main,`<div class="split details">${closeIcon()}${stageMarkup()}<div class="pane">
  <div><div class="hint">${esc(b.demo?'Пример книги':s.name)}</div><h2 class="title">${esc(b.title)}</h2><p class="by">${esc(b.author)}</p></div>
  ${b.demo?'<p>Добавь эту книгу к себе или выбери своё издание.</p>':`<div class="status" id="status">${modeButtons(b)}</div><div id="progressArea" hidden></div>`}
- ${!b.demo&&(b.pages||b.isbn)?`<small>${esc([b.pages?b.pages+' стр.':'',b.isbn?'ISBN '+b.isbn:''].filter(Boolean).join(' · '))}</small>`:''}
- ${icon('turn','Повернуть на полке','flip',b.id)}
- ${b.pdf?btn('Читать PDF · '+(b.page||1)+' / '+b.pdf.count,'read',b.id,'primary','book'):''}
+ <div class="bookActions">${b.pdf?btn('Читать PDF · '+(b.page||1)+' / '+b.pdf.count,'read',b.id,'primary','book'):`<small>${esc(b.pages?b.pages+' стр.':'')}</small>`}
+ ${icon('turn','Повернуть на полке','flip',b.id)}</div>
+ ${b.isbn?`<small>ISBN ${esc(b.isbn)}</small>`:''}
  ${b.note?`<p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(b.note)}</p>`:''}
  ${state.shelves.length>1?`<label>Перенести в шкаф<select id="transfer">${options(Object.fromEntries(state.shelves.map(c=>[c.id,c.name])),s.id)}</select></label>`:''}
  <div class="spacer"></div>
@@ -1205,6 +1250,7 @@ function editor(id='',shelf=''){
  stageFree?.();sourceBusy++
  const old=shown.get(id)||getBook(id),editing=old&&!old.demo
  draft=old?{...old}:bookNew(shelf||cabinet().id)
+ if(!old&&!shelf)draft.lane=rackRows[rackPage]?.lane||0
  if(old?.demo){Object.assign(draft,{id:uid(),pages:0,read:0,progress:0});delete draft.demo}
  isPdfBusy=false;pdfPending=null;const b=draft;activeID=editing?id:''
  present(main,`<div class="split">${closeIcon()}${stageMarkup()}
@@ -1270,7 +1316,12 @@ function action(cmd,v,el){
  switch(cmd){
   case 'close':closeDialog(el.closest('dialog'));break
   case 'clear':clearFilter();render();break
-  case 'filter':rackPage=0;filter=+v;render();break
+  case 'filter':{
+   filter=+v;render()
+   const first=rackRows.findIndex(row=>row.length)
+   if(!rackRows.slice(rackPage,rackPage+rackCapacity).some(row=>row.length))seekRow(Math.max(0,first),false)
+   break
+  }
   case 'find':$('findBar').hidden=!$('findBar').hidden;$('filters').hidden=!$('findBar').hidden;if(!$('findBar').hidden)$('find').focus();else{$('find').value=query='';render()}break
   case 'menu':menu();break
   case 'newRow':rowForm();break
@@ -1306,7 +1357,7 @@ function action(cmd,v,el){
   }
   case 'flip':turnItem(getBook(v));break
   case 'connect':connectionPanel();break
-  case 'page':rackPage+=Number(v);render();break
+  case 'page':seekRow(rackPage+Number(v));break
   case 'status':updateStatus(draft||b,+v);if(!draft)change();break
   case 'turn':spinTo(+v);break
   case 'angle':spinTo(null);break
@@ -1336,7 +1387,7 @@ for(const el of QA('dialog')){
 }
 document.addEventListener('keydown',e=>{
  if(e.altKey||e.metaKey||e.ctrlKey||e.repeat||Q('dialog[open]'))return
- if(['ArrowLeft','ArrowRight'].includes(e.key)&&e.target.tagName!=='INPUT'&&rackPages>1){rackPage+=e.key==='ArrowRight'?1:-1;render();return}
+ if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','PageUp','PageDown'].includes(e.key)&&e.target.tagName!=='INPUT'&&rackPages>1){e.preventDefault();seekRow(rackPage+(['ArrowRight','ArrowDown','PageDown'].includes(e.key)?1:-1));return}
  if(e.key==='Escape'&&!$('findBar').hidden)action('find')
  if(e.key==='/'&&e.target.tagName!=='INPUT'){e.preventDefault();$('findBar').hidden=false;$('filters').hidden=true;$('find').focus()}
 })
@@ -1510,7 +1561,7 @@ function previewAt(x,y){
    a.hoverTimer=null
    const dest=clamp(rackPage+Number(pager.dataset.v),0,rackPages-1)
    if(dest===rackPage)return
-   rackPage=dest;render();a.el=Q('.volume[data-id="'+dragId+'"]',shelves)||a.el;a.el.classList.add('vacant')
+   seekRow(dest,false)
   },460)
   return
  }
@@ -1562,11 +1613,11 @@ shelves.addEventListener('pointerdown',e=>{
  if(!t||e.button||touchDrag)return
  const el=t.closest('.volume'),r=el.getBoundingClientRect()
  const a=touchDrag={el,ptr:e.pointerId,id:t.dataset.v,x:e.clientX,y:e.clientY,dx:e.clientX-r.left,dy:e.clientY-r.top}
- if(e.pointerType==='touch')a.timer=setTimeout(()=>startDrag(a),210)
+ if(e.pointerType==='touch'){a.touch=true;a.timer=setTimeout(()=>startDrag(a),310)}
 })
 window.addEventListener('pointermove',e=>{
  const a=touchDrag;if(!a||e.pointerId!==a.ptr)return
- if(!dragId&&Math.hypot(e.clientX-a.x,e.clientY-a.y)>6)startDrag(a)
+ if(!dragId&&Math.hypot(e.clientX-a.x,e.clientY-a.y)>7){if(a.touch){clearTimeout(a.timer);touchDrag=null;return}startDrag(a)}
  if(dragId){e.preventDefault();previewAt(e.clientX,e.clientY)}
 })
 for(const ev of ['pointerup','pointercancel'])window.addEventListener(ev,e=>{if(e.pointerId===touchDrag?.ptr)finishDrag(e)})
@@ -1585,13 +1636,19 @@ window.addEventListener('resize',()=>{clearTimeout(resizeID);resizeID=setTimeout
 if(!window.SINGLE&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{})
 start()
 
+shelves.addEventListener('scroll',()=>{
+ if(!shelves.clientHeight)return
+ rackPage=clamp(Math.round(shelves.scrollTop*rackCapacity/shelves.clientHeight),0,rackPages-1)
+ updatePosition()
+},{passive:true})
+shelves.addEventListener('touchmove',e=>{if(dragId&&e.cancelable)e.preventDefault()},{passive:false})
 let swipeStart
 shelves.addEventListener('touchstart',e=>{swipeStart=e.touches.length===1&&!e.target.closest('.volume,button')?e.touches[0]:null},{passive:true})
 shelves.addEventListener('touchend',e=>{
  if(!swipeStart)return
  const end=e.changedTouches[0],dx=swipeStart.clientX-end.clientX,dy=swipeStart.clientY-end.clientY
  swipeStart=null
- if(Math.abs(dx)>Math.max(42,Math.abs(dy)*1.4)){rackPage=clamp(rackPage+Math.sign(dx),0,rackPages-1);render()}
+ if(Math.abs(dx)>Math.max(42,Math.abs(dy)*1.4)){seekRow(rackPage+Math.sign(dx))}
 })
 
 </script>
