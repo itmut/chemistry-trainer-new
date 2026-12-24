@@ -724,7 +724,7 @@ function hasCollection(s){
  const c=s.shelves[0]
  return s.books.some(x=>!x.demo)||s.shelves.length>1||s.wall.pic||s.wall.kind!=='linen'||!s.sample||c.name!=='Шкаф 1'||c.align!=='center'||JSON.stringify(c.rows)!==JSON.stringify(['Полка 1','Полка 2'])
 }
-function combineCollections(remote,local){
+function combineCollections(remote,local,makeId=uid){
  const result=structuredClone(remote)
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
  const ids=new Set([...result.shelves,...result.books].map(x=>x.id))
@@ -732,7 +732,7 @@ function combineCollections(remote,local){
   let dest=result.shelves.find(c=>c.id===cab.id)||result.shelves.find(c=>c.name===cab.name)
   if(!dest){
    dest=structuredClone(cab)
-   if(ids.has(dest.id))dest.id=uid()
+   if(ids.has(dest.id))dest.id=makeId()
    ids.add(dest.id);result.shelves.push(dest)
   }
   const laneMap=cab.rows.map((name,i)=>{
@@ -743,7 +743,7 @@ function combineCollections(remote,local){
   })
   for(const b of local.books.filter(x=>!x.demo&&x.shelf===cab.id)){
    const copy={...b,shelf:dest.id,lane:laneMap[b.lane]??0}
-   const existing=result.books.find(x=>!x.demo&&(x.id===b.id||(x.pdf&&x.pdf.id===b.pdf?.id&&x.shelf===copy.shelf&&x.lane===copy.lane)))
+   const existing=result.books.find(x=>!x.demo&&x.id===b.id)||result.books.find(x=>!x.demo&&(x.id===b.id||(x.pdf&&x.pdf.id===b.pdf?.id&&x.shelf===copy.shelf&&x.lane===copy.lane)))
    if(existing){
     const metadata=({id,progress,page,read,...x})=>x
     if(same(metadata(existing),metadata(copy))){
@@ -751,7 +751,7 @@ function combineCollections(remote,local){
      continue
     }
    }
-   if(ids.has(copy.id))copy.id=uid()
+   if(ids.has(copy.id))copy.id=makeId()
    ids.add(copy.id);result.books.push(copy)
   }
  }
@@ -1035,6 +1035,7 @@ function present(dialog,markup,cls=''){
  dialog.scrollTop=0
 }
 function closeDialog(el){
+ if(el.id==='mainPop')stopPair?.()
  if(el.id==='mainPop'){pdfPending=null;stageFree?.();stageFree=null;sourceBusy++;draft=null;activeID=''}
  if(el.id==='look'){previewWall=null;document.body.classList.remove('tuning');applyWall();render()}
  if(el.id==='uploader')stopCamera()
@@ -1734,7 +1735,7 @@ function action(cmd,v,el){
    focusBook=b.id;moveBook(b.id,b.shelf,list[n].id,+v>0);closeDialog(main);Q('[data-v="'+b.id+'"].tile')?.scrollIntoView({block:'nearest'});break
   }
   case 'flip':turnItem(getBook(v));break
-  case 'connect':connectionPanel();break
+  case 'connect':pairPanel();break
   case 'page':seekRow(rackPage+Number(v));break
   case 'status':updateStatus(draft||b,+v);if(!draft)change();break
   case 'delete':askDelete(v);break
@@ -2080,7 +2081,44 @@ function cloudStatus(text,err,conflict){
 let resizeID
 window.addEventListener('resize',()=>{clearTimeout(resizeID);resizeID=setTimeout(()=>{applyWall();render();if($('reader').open)drawPage()},130)})
 if(!window.SINGLE&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{})
-start()
+let stopPair=null
+function pairPanel(invite=''){
+ if(stopPair)stopPair()
+ present(main,`<div class="pane stack" id="pairPane">${closeIcon()}<h2>Синхронизация</h2>
+ <div id="pairBody"><p>Открой «Полку» на компьютере и отсканируй QR-код камерой телефона. Оставь оба экрана включёнными до конца обмена.</p>
+ <button class="primary" id="pairGo">Показать QR-код</button>
+ <button class="btn" id="scanPair">Сканировать QR-код</button>
+ <button class="link" id="pairOther">Настройки облака</button></div>
+ <small>Книги, обложки, заметки, PDF и прогресс объединятся один раз. Для подключения используется PeerJS. Нужен интернет.</small></div>`)
+ $('pairOther').onclick=connectionPanel
+ const body=$('pairBody')
+ async function go(scan=false){
+  body.textContent='Подключение…'
+  try{
+   if(locked||storeMode!=='db')throw Error('Открой «Полку» в браузере с доступом к хранилищу.')
+   if(!window.polkaPair)await new Promise((ok,no)=>{
+    const s=document.createElement('script');s.onload=ok;s.onerror=()=>no(Error('Обнови страницу и проверь интернет.'));s.src='./pair-v1.js';document.head.append(s)
+   })
+   if(body.isConnected)(scan?window.scanPairCode(body):window.polkaPair(body,invite))
+  }catch(e){body.textContent=e.message}
+ }
+ $('pairGo').onclick=()=>go()
+ $('scanPair').onclick=()=>go(true)
+ if(invite){
+  body.innerHTML='<p>Объединить библиотеку с устройством, на котором показан QR-код? Передавай книги и заметки только между своими устройствами.</p><button class="primary" id="joinPair">Подключиться</button>'
+  $('joinPair').onclick=()=>go()
+ }
+}
+function acceptPair(){
+ const match=/^#pair=([a-f0-9]{32}\.[a-f0-9]{32})$/.exec(location.hash)
+ if(!match||!loaded)return
+ history.replaceState(null,'',location.pathname+location.search)
+ if(Q('dialog[open]')){say('Закрой окно и отсканируй код снова.');return}
+ pairPanel(match[1])
+}
+window.addEventListener('hashchange',acceptPair)
+
+start().then(acceptPair)
 
 shelves.addEventListener('scroll',()=>{
  if(!shelves.clientHeight)return
