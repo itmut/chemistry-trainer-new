@@ -1305,7 +1305,7 @@ function menu(){
  ${btn(state.sample?'Скрыть примеры':'Показать примеры','samples','','row','book')}
  ${btn('Каталог','library','','row','shelf')}
  <div class="rule"></div>
- ${btn('Синхронизация устройств','connect','','row','restore')}
+ ${btn('Синхронизация по ссылке','connect','','row','restore')}
  ${btn('Сохранить копию','export','','row','save')}${btn('Восстановить из копии','import','','row','load')}
  <input type="file" accept=".json" hidden id="backupFile">
  <small>В копии сохраняются шкафы, карточки, фотографии и прогресс. PDF в JSON не входят. Сохрани исходники отдельно, чтобы при переносе можно было прикрепить их снова.</small>
@@ -2083,44 +2083,194 @@ window.addEventListener('resize',()=>{clearTimeout(resizeID);resizeID=setTimeout
 if(!window.SINGLE&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{})
 let stopPair=null
 function pairPanel(invite=''){
- if(stopPair)stopPair()
- present(main,`<div class="pane stack" id="pairPane">${closeIcon()}<h2>Синхронизация</h2>
- <div id="pairBody"><p>Открой «Полку» на компьютере и отсканируй QR-код камерой телефона. Оставь оба экрана включёнными до конца обмена.</p>
- <button class="primary" id="pairGo">Показать QR-код</button>
- <button class="btn" id="scanPair">Сканировать QR-код</button>
- <button class="btn" id="offlinePair">Перенести файлом с PDF</button>
- <button class="link" id="pairOther">Настройки облака</button></div>
- <small>Книги, обложки, заметки, PDF и прогресс объединятся один раз. Для обмена по QR нужен интернет. Зашифрованные данные проходят через ppng.io. Ключ находится в QR-коде. Не делись кодом и ссылкой.</small></div>`)
- $('pairOther').onclick=connectionPanel
+ stopPair?.()
+ present(main,`<div class="pane stack">${closeIcon()}<h2>Синхронизация по ссылке</h2><div class="stack" id="pairBody"></div><small>Книги, PDF, заметки и прогресс передаются в зашифрованном виде через ppng.io. Оставь оба окна открытыми до конца обмена.</small></div>`)
  const body=$('pairBody')
- async function go(scan=false){
-  body.textContent='Подключение…'
-  try{
-   if(locked||storeMode!=='db')throw Error('Открой «Полку» в браузере с доступом к хранилищу.')
-   if(!window.polkaPair)await new Promise((ok,no)=>{
-    const s=document.createElement('script');s.onload=ok;s.onerror=()=>no(Error('Обнови страницу и проверь интернет.'));s.src='./pair-v2.js';document.head.append(s)
-   })
-   if(body.isConnected)(scan==='file'?window.filePair(body):scan?window.scanPairCode(body):window.polkaPair(body,invite))
-  }catch(e){body.textContent=e.message}
- }
- $('pairGo').onclick=()=>go()
- $('offlinePair').onclick=()=>go('file')
- $('scanPair').onclick=()=>go(true)
+ if(locked||storeMode!=='db'){body.textContent='Для синхронизации нужен доступ к хранилищу браузера.';return}
  if(invite){
-  body.innerHTML='<p>Объединить библиотеку с устройством, на котором показан QR-код? Передавай книги и заметки только между своими устройствами.</p><button class="primary" id="joinPair">Подключиться</button>'
-  $('joinPair').onclick=()=>go()
+  body.innerHTML='<p>Библиотеки объединятся на обоих устройствах. Сохранится больший прогресс. Удалённые книги могут вернуться.</p><small>Продолжай, только если сам создал эту ссылку.</small><button class="primary" id="joinLink">Объединить библиотеки</button>'
+  $('joinLink').onclick=()=>{body.textContent='Подключение…';transferLibrary(body,invite)}
+ }else{
+  body.innerHTML='<p>Скопируй ссылку и открой её на втором устройстве в браузере, где хранятся твои книги.</p><button class="primary" id="copyLink">Скопировать ссылку</button><small>Ссылка одноразовая. Любой, у кого она есть, сможет получить твою библиотеку и добавить свои книги.</small>'
+  $('copyLink').onclick=()=>transferLibrary(body,'')
  }
 }
-function acceptPair(){
- const match=/^#pair2=([a-f0-9]{32}\.[a-f0-9]{32})$/.exec(location.hash)
- if(!match||!loaded)return
+function acceptLink(){
+ if(!loaded||!location.hash.startsWith('#library='))return
+ const token=location.hash.slice(9)
  history.replaceState(null,'',location.pathname+location.search)
- if(Q('dialog[open]')){say('Закрой окно и отсканируй код снова.');return}
- pairPanel(match[1])
+ if(!/^[a-f0-9]{32}-[a-f0-9]{32}$/.test(token)){say('Ссылка неполная. Скопируй её целиком.');return}
+ if(Q('dialog[open]')&&!(main.open&&!draft&&!stopPair)){say('Закрой окно и снова открой ссылку.');return}
+ pairPanel(token)
 }
-window.addEventListener('hashchange',acceptPair)
+window.addEventListener('hashchange',acceptLink)
 
-start().then(acceptPair)
+;(()=>{
+ const enc=new TextEncoder(),decode=b=>JSON.parse(new TextDecoder().decode(b))
+ const rand=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
+ const pdfs=data=>new Map(data.books.filter(x=>x.pdf&&!editionsPDF.some(e=>e.pdf.id===x.pdf.id)).map(x=>[x.pdf.id,x.pdf]))
+ const snapshot=()=>valid({...state,books:personal()})
+ async function inventory(data){
+  const have=new Map()
+  for(const [id,p] of pdfs(data)){
+   const f=await pdfCache(id)
+   if(f?.size===p.size)have.set(id,f)
+  }
+  return have
+ }
+ function screen(body,text,html=''){
+  body.innerHTML='<p role="status"></p>'+html
+  body.firstChild.textContent=text
+ }
+ async function apply(next){
+  await access(true,next);installState(next);sync?.push()
+ }
+ function finish(body,next,missing){
+  screen(body,'Готово · Книг на полке — '+next.books.length+'. '+(missing?'Недоступно PDF — '+missing+'. Прикрепи оригиналы в карточках.':'Все доступные PDF на месте.'),'<button class="primary" data-do="close">К книгам</button>')
+ }
+ window.transferLibrary=async(body,invite)=>{
+  const host=!invite,[room,secret]=host?[rand(),rand()]:invite.split('-')
+  const cancel=new AbortController(),signal=cancel.signal
+  stopPair=()=>{cancel.abort();stopPair=null}
+  const check=()=>{if(signal.aborted||!body.isConnected)throw Error()}
+  const show=(...args)=>{check();screen(body,...args)}
+  let stage='Подключение',reason='',session=''
+  if(host){
+   const url=location.origin+location.pathname.replace(/index\.html$/,'')+'#library='+room+'-'+secret
+   const copy=async()=>{
+    const hint=body.querySelector('p')
+    try{
+     await navigator.clipboard.writeText(url)
+     if(hint.isConnected)hint.textContent='Ссылка скопирована. Открой её на втором устройстве в течение 5 минут.'
+    }catch{
+     if(!hint.isConnected)return
+     hint.textContent='Скопируй ссылку из поля и открой на втором устройстве в течение 5 минут.'
+     const field=body.querySelector('input')
+     field.hidden=false;field.value=url;field.focus();field.select()
+    }
+   }
+   show('Создаю ссылку…','<input aria-label="Ссылка" readonly hidden><button class="btn" id="recopy">Скопировать ещё раз</button><small>Жду второе устройство…</small>')
+   $('recopy').onclick=copy
+   copy()
+  }
+  try{
+   const key=await crypto.subtle.importKey('raw',Uint8Array.from(secret.match(/../g),v=>parseInt(v,16)),'AES-GCM',false,['encrypt','decrypt'])
+   async function packet(label,bytes,timeout=120000){
+    const until=Date.now()+timeout
+    for(let attempt=0;;attempt++){
+     try{
+      reason=''
+      return await request(label,bytes,Math.max(1,until-Date.now()))
+     }catch(e){
+      check()
+      if(attempt>=3||Date.now()+2500>=until||e.name==='OperationError'||e.name==='AbortError')throw e
+      await new Promise(r=>setTimeout(r,800*(attempt+1)))
+     }
+    }
+   }
+   async function request(label,bytes,timeout){
+    check()
+    const name='polka-link-'+room+'-'+session+label, url='https://ppng.io/'+name
+    const ctrl=new AbortController(),abort=()=>ctrl.abort(),timer=setTimeout(abort,timeout)
+    signal.addEventListener('abort',abort,{once:true})
+    const options={signal:ctrl.signal,credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',redirect:'error'}
+    const params={name:'AES-GCM',additionalData:enc.encode(name)}
+    try{
+     if(bytes){
+      const iv=crypto.getRandomValues(new Uint8Array(12))
+      const encrypted=await crypto.subtle.encrypt({...params,iv},key,bytes)
+      options.method='POST';options.body=new Blob([iv,encrypted])
+     }
+     const res=await fetch(url,options)
+     if(!res.ok){reason='Сервис передачи ответил HTTP '+res.status+'.';throw Error()}
+     if(bytes){
+      const reply=await res.text()
+      if(!reply.includes('Sent successfully')){reason='Второе устройство не получило данные.';throw Error()}
+      return
+     }
+     const buf=await res.arrayBuffer()
+     if(buf.byteLength<28||buf.byteLength>524316)throw Error()
+     return await crypto.subtle.decrypt({...params,iv:buf.slice(0,12)},key,buf.slice(12))
+    }finally{clearTimeout(timer);signal.removeEventListener('abort',abort)}
+   }
+   const send=(name,obj)=>packet(name,enc.encode(JSON.stringify(obj)))
+   const get=async(name,t)=>decode(await packet(name,null,t))
+   const mine=host?'pc':'mobile',other=host?'mobile':'pc'
+   if(host){
+    const until=Date.now()+300000
+    while(!session){
+     try{session=await get('request',Math.max(1,until-Date.now()))}
+     catch(e){
+      check()
+      if(Date.now()>=until){reason='Срок действия ссылки истёк.';throw e}
+      if(e.name!=='TypeError')throw e
+      await new Promise(r=>setTimeout(r,1200))
+     }
+    }
+    if(!/^[a-f0-9]{32}$/.test(session))throw Error()
+   }else{
+    const token=rand()
+    show('Подключаюсь к библиотеке…')
+    await packet('request',enc.encode(JSON.stringify(token)),45000)
+    session=token
+   }
+   const size=524288
+   async function exchange(label,blob,total){
+    const parts=[]
+    for(let pos=0;pos<total;pos+=size){
+     show(stage+' · '+(1+pos/size)+' из '+Math.ceil(total/size))
+     const k=label+'-'+pos
+     if(blob)await packet(k,await blob.slice(pos,pos+size).arrayBuffer())
+     else{
+      const data=await packet(k)
+      if(data.byteLength!==Math.min(total-pos,size))throw Error()
+      parts.push(data)
+     }
+    }
+    if(!blob)return new Blob(parts,{type:'application/pdf'})
+   }
+   stage='Обмен библиотеками';show(stage+'…')
+   const own=snapshot(),files=await inventory(own)
+   const meta=new Blob([JSON.stringify({data:own,have:[...files.keys()]})])
+   async function sendMeta(){await send(mine+'size',meta.size);await exchange(mine,meta,meta.size)}
+   async function readMeta(){
+    const n=await get(other+'size')
+    if(!Number.isSafeInteger(n)||n<1||n>134217728)throw Error()
+    return JSON.parse(await (await exchange(other,null,n)).text())
+   }
+   let remote
+   if(host){await sendMeta();remote=await readMeta()}else{remote=await readMeta();await sendMeta()}
+   const theirs=valid(remote.data),available=new Set(remote.have)
+   let count=0
+   const newId=()=>room+'-'+(++count)
+   const next=valid(host?combineCollections(own,theirs,newId):combineCollections(theirs,own,newId))
+   let i=0,missing=0
+   for(const [id,p] of pdfs(next)){
+    i++
+    if(!files.has(id)&&!available.has(id)){missing++;continue}
+    if(files.has(id)&&available.has(id))continue
+    stage=(files.has(id)?'Отправка':'Получение')+' PDF · '+p.name
+    const result=await exchange('pdf'+i,files.get(id),p.size)
+    if(result){check();await pdfCache(id,result)}
+   }
+   stage='Сохранение';show('Сохраняю библиотеку…')
+   check();await apply(next)
+   stage='Подтверждение сохранения'
+   if(host){await send('saved',true);await get('done')}else{await get('saved');await send('done',true)}
+   check();finish(body,next,missing);stopPair()
+  }catch(e){
+   if(signal.aborted||!body.isConnected)return
+   if(e?.name==='QuotaExceededError')reason='Не хватает места для книг.'
+   if(e?.name==='OperationError')reason='Не удалось проверить данные. Создай новую ссылку.'
+   if(!reason&&e?.name==='AbortError')reason='Время ожидания истекло. Создай новую ссылку на первом устройстве.'
+   if(stage==='Подтверждение сохранения')reason='Здесь книги сохранены. Проверь второе устройство.'
+   show(stage+'. '+(reason||'Сервис передачи недоступен. Открой оба окна и создай новую ссылку.'),'<button class="primary" id="again">К синхронизации</button>')
+   stopPair();$('again').onclick=()=>pairPanel()
+  }
+ }
+})()
+
+start().then(acceptLink)
 
 shelves.addEventListener('scroll',()=>{
  if(!shelves.clientHeight)return
