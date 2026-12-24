@@ -2088,8 +2088,9 @@ function pairPanel(invite=''){
  <div id="pairBody"><p>Открой «Полку» на компьютере и отсканируй QR-код камерой телефона. Оставь оба экрана включёнными до конца обмена.</p>
  <button class="primary" id="pairGo">Показать QR-код</button>
  <button class="btn" id="scanPair">Сканировать QR-код</button>
+ <button class="btn" id="offlinePair">Перенести файлом с PDF</button>
  <button class="link" id="pairOther">Настройки облака</button></div>
- <small>Книги, обложки, заметки, PDF и прогресс объединятся один раз. Для подключения используется PeerJS. Нужен интернет.</small></div>`)
+ <small>Книги, обложки, заметки, PDF и прогресс объединятся один раз. Для обмена по QR нужен интернет. Зашифрованные данные проходят через ppng.io. Ключ находится в QR-коде. Не делись кодом и ссылкой.</small></div>`)
  $('pairOther').onclick=connectionPanel
  const body=$('pairBody')
  async function go(scan=false){
@@ -2097,12 +2098,13 @@ function pairPanel(invite=''){
   try{
    if(locked||storeMode!=='db')throw Error('Открой «Полку» в браузере с доступом к хранилищу.')
    if(!window.polkaPair)await new Promise((ok,no)=>{
-    const s=document.createElement('script');s.onload=ok;s.onerror=()=>no(Error('Обнови страницу и проверь интернет.'));s.src='./pair-v1.js';document.head.append(s)
+    const s=document.createElement('script');s.onload=ok;s.onerror=()=>no(Error('Обнови страницу и проверь интернет.'));s.src='./pair-v2.js';document.head.append(s)
    })
-   if(body.isConnected)(scan?window.scanPairCode(body):window.polkaPair(body,invite))
+   if(body.isConnected)(scan==='file'?window.filePair(body):scan?window.scanPairCode(body):window.polkaPair(body,invite))
   }catch(e){body.textContent=e.message}
  }
  $('pairGo').onclick=()=>go()
+ $('offlinePair').onclick=()=>go('file')
  $('scanPair').onclick=()=>go(true)
  if(invite){
   body.innerHTML='<p>Объединить библиотеку с устройством, на котором показан QR-код? Передавай книги и заметки только между своими устройствами.</p><button class="primary" id="joinPair">Подключиться</button>'
@@ -2110,7 +2112,7 @@ function pairPanel(invite=''){
  }
 }
 function acceptPair(){
- const match=/^#pair=([a-f0-9]{32}\.[a-f0-9]{32})$/.exec(location.hash)
+ const match=/^#pair2=([a-f0-9]{32}\.[a-f0-9]{32})$/.exec(location.hash)
  if(!match||!loaded)return
  history.replaceState(null,'',location.pathname+location.search)
  if(Q('dialog[open]')){say('Закрой окно и отсканируй код снова.');return}
